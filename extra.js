@@ -670,6 +670,7 @@ window.menuMsg=function(sala,key,m,minha){
     ['⭐ Favoritar',()=>favoritar(key,m)]
   ];
   if(!minha&&m.uid&&window.abrirPrivado)it.push(['💬 Conversar em privado',()=>window.abrirPrivado(m.uid,m.nome)]);
+  if(!minha&&m.uid&&window.verPerfil)it.push(['👤 Ver perfil',()=>window.verPerfil(m.uid,m.nome)]);
   if(m.texto&&navigator.clipboard)it.push(['📋 Copiar texto',()=>navigator.clipboard.writeText(m.texto)]);
   if(minha)it.push(['🗑️ Apagar a minha mensagem',()=>window._rc.apagar(sala,key,m),'danger']);
   else it.push(['⚠️ Denunciar',()=>db.ref('denuncias/'+key+'_'+uid).set({sala,key,autor:m.uid||'',nome:m.nome,texto:txDe(m).slice(0,200),hora:TS()}).then(()=>alert('Denúncia enviada. Obrigado!'))]);
@@ -1120,7 +1121,7 @@ window.abrirApp=async function(...a){
         }
         const u=firebase.auth().currentUser;
         await u.updateProfile({displayName:n}).catch(()=>{});
-        await db.ref('perfis/'+uid).set({nome:n,curso:c});
+        await db.ref('perfis/'+uid).update({nome:n,curso:c});
         gravarLS('conta',JSON.stringify({email:u.email,nome:n,curso:c}));
         alert('Perfil atualizado ✅');location.reload();
       }catch(e){alert('Não foi possível guardar: '+(e.message||e));}
@@ -1429,7 +1430,7 @@ window.abrirApp=async function(...a){
     db.ref('notif/'+p.uid+'/'+id).set({k,d:uid,n:nome,x:String(x).slice(0,100),t:TS(),p:key}).catch(()=>{});
   }
   function cartao(key,p){
-    const d=document.createElement('div');d.className='item';d.dataset.p=key;
+    const d=document.createElement('div');d.className='item';d.dataset.p=key;d.dataset.u=p.uid;
     d.innerHTML='<b></b> <span class="ctag"></span> <small style="color:#8696a0;font-weight:400"></small><div class="ptxt" style="margin:6px 0;white-space:pre-wrap;font-weight:400"></div><img class="pimg" alt="foto" style="display:none;width:100%;max-height:320px;object-fit:cover;border-radius:12px;cursor:pointer"><div style="display:flex;gap:18px;margin-top:8px;font-size:14px;font-weight:400"><span class="pl" style="cursor:pointer">🤍 0</span><span class="pc" style="cursor:pointer">💬 0</span><span class="pm" style="cursor:pointer">⋯</span></div><div class="pcs" style="display:none;margin-top:8px"></div>';
     d.querySelector('b').textContent=p.n;d.querySelector('.ctag').textContent=p.c||'';d.querySelector('small').textContent='· '+ha(p.t);d.querySelector('.ptxt').textContent=p.x||'';
     if(p.img&&/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p.img)){const im=d.querySelector('.pimg');im.src=p.img;im.style.display='block';im.onclick=()=>window._rc.ver(p.img,p.full?key:null);}
@@ -1455,6 +1456,7 @@ window.abrirApp=async function(...a){
     d.querySelector('.pm').onclick=()=>{
       const it=[];
       if(p.uid!==uid&&window.abrirPrivado)it.push(['💬 Conversar em privado',()=>window.abrirPrivado(p.uid,p.n)]);
+      if(window.verPerfil)it.push(['👤 Ver perfil',()=>window.verPerfil(p.uid,p.n)]);
       it.push(['↪️ Partilhar na sala Geral',()=>{window._rc.enviar('Geral','📣 '+p.n+': '+(p.x||'📷 Foto').slice(0,400),p.img||null,null);alert('Partilhado na Geral ✅');}]);
       if(p.uid!==uid)it.push(['⚠️ Denunciar',()=>db.ref('denuncias/'+key+'_'+uid).set({sala:'feed',key,autor:p.uid,nome:p.n,texto:('[Mural] '+(p.x||'foto')).slice(0,200),hora:TS()}).then(()=>alert('Denúncia enviada. Obrigado!'))]);
       if(p.uid===uid||admin)it.push(['🗑️ Apagar publicação',()=>{const u={};u['posts/'+key]=null;if(p.full)u['fotos/'+key]=null;return db.ref().update(u);},'danger']);
@@ -1472,7 +1474,7 @@ window.abrirApp=async function(...a){
     Lt.innerHTML=es.length?'':'<p class="aviso">Sem avisos por agora. Quando alguém gostar ou comentar as tuas publicações, aparece aqui. 🌱</p>';
     es.forEach(([k,v])=>{
       const d=document.createElement('div');d.className='item';d.style.cursor='pointer';
-      d.textContent=(v.k==='curtida'?'❤️ ':'💬 ')+v.n+(v.k==='curtida'?' gostou da tua publicação: ':' comentou: ')+v.x+'  · '+ha(v.t);
+      d.textContent=({curtida:'❤️ ',comentario:'💬 ',seguiu:'👤 '}[v.k]||'🔔 ')+v.n+({curtida:' gostou da tua publicação: ',comentario:' comentou: ',seguiu:' começou a seguir-te'}[v.k]||': ')+(v.k==='seguiu'?'':v.x)+'  · '+ha(v.t);
       d.onclick=()=>trocarTab('mural',aM);Lt.appendChild(d);
     });
     marca(aN,ativa('notifs')?0:es.filter(([k,v])=>v.t>nv).length);
@@ -1494,7 +1496,7 @@ window.abrirApp=async function(...a){
 /* ========== 18. NAVEGAÇÃO INFERIOR (5 grupos) + REGISTO DE ERROS ========== */
 (function(){
   const $=id=>document.getElementById(id),tabs=$('tabsApp'),cont=document.querySelector('.container');
-  const G=[{ic:'🏠',rot:'Início',ks:['Mural','Estados','Avisos']},{ic:'💬',rot:'Conversas',ks:['Geral','Curso','Privado']},{ic:'🤖',rot:'IA',ks:['IA']},{ic:'🌍',rot:'Cultura',ks:['Dicionário','Desafio','África']},{ic:'👤',rot:'Perfil',ks:['Config','Admin']}];
+  const G=[{ic:'🏠',rot:'Início',ks:['Mural','Estados','Avisos']},{ic:'💬',rot:'Conversas',ks:['Geral','Curso','Privado','Grupos']},{ic:'🤖',rot:'IA',ks:['IA']},{ic:'🌍',rot:'Cultura',ks:['Dicionário','Desafio','África']},{ic:'👤',rot:'Perfil',ks:['Config','Admin']}];
   const txt=t=>(t.textContent||'').replace(/\d+\+?$/,'').trim();
   const grupoDe=t=>{const x=txt(t);return G.findIndex(g=>g.ks.some(k=>k==='IA'?/\bIA\b/.test(x):x.includes(k)));};
   let atual=1,abriu=false;const ultimo={};
@@ -1526,11 +1528,4 @@ window.abrirApp=async function(...a){
       ts.filter(t=>grupoDe(t)===i).forEach(t=>{const v=[...t.querySelectorAll('.bd,.bd2,.bd3')].map(x=>parseInt(x.textContent)||0);if(v.length)n+=Math.max(...v);});
       let bd=b.querySelector('.nb');
       if(!n){if(bd)bd.remove();}
-      else{if(!bd){bd=document.createElement('span');bd.className='nb';bd.style.cssText='position:absolute;top:2px;left:55%;background:#ff4757;color:#fff;border-radius:10px;font-size:10px;padding:0 5px;font-weight:700';b.appendChild(bd);}bd.textContent=n>99?'99+':n;}
-    });
-  }
-  const _t=window.trocarTab;
-  window.trocarTab=function(tab,el){_t(tab,el);const g=el?grupoDe(el):-1;if(g>=0){atual=g;ultimo[g]=el;}atualizar();};
-  const _a=window.abrirApp;
-  window.abrirApp=async function(...a){
-    await _
+      else{if(!bd){bd=document.createElement('span');bd.className='nb';bd.style.cssText='position:absolute;top:2px;left:55%;background:#ff4757;color:#fff;border-radius:10px;font-size:10px;padding
