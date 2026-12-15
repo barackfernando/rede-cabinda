@@ -1529,3 +1529,245 @@ window.abrirApp=async function(...a){
       let bd=b.querySelector('.nb');
       if(!n){if(bd)bd.remove();}
       else{if(!bd){bd=document.createElement('span');bd.className='nb';bd.style.cssText='position:absolute;top:2px;left:55%;background:#ff4757;color:#fff;border-radius:10px;font-size:10px;padding
+        });
+  }
+  const _t=window.trocarTab;
+  window.trocarTab=function(tab,el){_t(tab,el);const g=el?grupoDe(el):-1;if(g>=0){atual=g;ultimo[g]=el;}atualizar();};
+  const _a=window.abrirApp;
+  window.abrirApp=async function(...a){
+    await _a.apply(this,a);
+    if(!abriu&&tabs.style.display!=='none'){abriu=true;setTimeout(()=>{const m=[...tabs.children].find(t=>/Mural/.test(t.textContent));if(m)m.click();atualizar();},300);}
+  };
+  setInterval(atualizar,1000);
+
+  // ---- Registo de erros (só o dono vê, na aba Admin)
+  let enviados=0,ver='?',admErr=false;const vistos=new Set();
+  fetch('versao.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{ver=d.v;}).catch(()=>{});
+  function registar(msg,onde){
+    try{
+      msg=String(msg||'').slice(0,200);
+      if(!msg||/ResizeObserver|Script error/.test(msg)||vistos.has(msg)||enviados>=5||typeof db==='undefined'||!db||!uid)return;
+      vistos.add(msg);enviados++;
+      db.ref('erros').push({m:msg,f:String(onde||'').slice(0,120),u:uid,v:String(ver).slice(0,20),a:navigator.userAgent.slice(0,90),t:firebase.database.ServerValue.TIMESTAMP}).catch(()=>{});
+    }catch(e){}
+  }
+  window.addEventListener('error',e=>registar(e.message,(e.filename||'').split('/').pop()+':'+e.lineno));
+  window.addEventListener('unhandledrejection',e=>registar((e.reason&&e.reason.message)||e.reason,'promise'));
+  setInterval(()=>{
+    if(admErr||typeof db==='undefined'||!db||!uid)return;
+    const d=document.querySelector('#admin .dic');if(!d)return;
+    admErr=true;
+    const h=document.createElement('div');
+    h.innerHTML='<h3 class="sec">🐞 Erros dos utilizadores</h3><button class="btn alt" id="erAtu">🔄 Ver erros</button><button class="btn danger" id="erLimpar">🗑️ Limpar erros</button><div id="erLista"></div>';
+    d.appendChild(h);
+    const pintar=()=>db.ref('erros').limitToLast(20).once('value').then(s=>{
+      const L=$('erLista');L.innerHTML='';const es=[];s.forEach(c=>es.push(c.val()));
+      es.reverse().forEach(v=>{const e=document.createElement('div');e.className='item';e.textContent=v.m+' · '+(v.f||'')+' · v'+(v.v||'?')+' · '+new Date(v.t).toLocaleString('pt-AO');L.appendChild(e);});
+      if(!es.length)L.innerHTML='<p class="aviso">Sem erros ✅</p>';
+    }).catch(()=>{});
+    $('erAtu').onclick=pintar;
+    $('erLimpar').onclick=()=>db.ref('erros').once('value').then(s=>{const u={};s.forEach(c=>{u['erros/'+c.key]=null;});return db.ref().update(u);}).then(pintar);
+    pintar();
+  },2000);
+})();
+
+/* ========== 19. FASE B: PERFIL, SEGUIR, STORIES COM FOTO E GRUPOS ========== */
+(function(){
+  const $=id=>document.getElementById(id),TS=()=>firebase.database.ServerValue.TIMESTAMP;
+  const OK=/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
+  const tabs=$('tabsApp'),refIA=[...tabs.children].find(t=>(t.getAttribute('onclick')||'').includes("'ia'"))||tabs.lastElementChild;
+  function aba(id,rot,html,abrir){
+    const a=document.createElement('div');a.className='tab';a.textContent=rot;
+    a.onclick=function(){trocarTab(id,this);if(abrir)abrir();};
+    tabs.insertBefore(a,refIA);
+    const p=document.createElement('div');p.id=id;p.className='painel';p.innerHTML=html;
+    document.querySelector('.container').appendChild(p);return a;
+  }
+  function tela(html){
+    const w=document.createElement('div');w.style.cssText='position:fixed;inset:0;background:#000d;z-index:160;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px';
+    const c=document.createElement('div');c.style.cssText='width:100%;max-width:520px;background:var(--bg2);border-radius:18px;padding:18px;position:relative';
+    c.innerHTML='<button class="icon-btn" style="position:absolute;top:10px;right:10px;width:34px;height:34px">✕</button>'+html;
+    c.firstChild.onclick=()=>w.remove();w.onclick=e=>{if(e.target===w)w.remove();};
+    w.appendChild(c);document.body.appendChild(w);return {w,c};
+  }
+  function comp(f,max,q,lim){return new Promise((ok,err)=>{const im=new Image(),u=URL.createObjectURL(f);im.onload=()=>{URL.revokeObjectURL(u);let m=max,qq=q;for(let i=0;i<8;i++){const r=Math.min(1,m/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*r);c.height=Math.round(im.height*r);c.getContext('2d').drawImage(im,0,0,c.width,c.height);const d=c.toDataURL('image/jpeg',qq);if(d.length<=lim)return ok(d);m*=.85;qq=Math.max(.4,qq-.07);}err(new Error('grande'));};im.onerror=()=>err(new Error('img'));im.src=u;});}
+  const escolher=()=>new Promise(res=>{const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>res(i.files[0]||null);i.click();});
+  function avatar(p,n,sz){
+    const d=document.createElement('div');
+    d.style.cssText='width:'+sz+'px;height:'+sz+'px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#ffb800,#e63946);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:'+Math.round(sz/2.4)+'px;color:#0a0f1a;flex-shrink:0';
+    if(p&&p.foto&&OK.test(p.foto)){const i=document.createElement('img');i.src=p.foto;i.style.cssText='width:100%;height:100%;object-fit:cover';d.appendChild(i);}
+    else d.textContent=String(n||'?').trim().slice(0,2).toUpperCase();
+    return d;
+  }
+  let off=0,seguindo=new Set(),st={},gs={},mg=new Set(),gAtual=null,gRef=null,modoMural='t';
+  const ago=()=>Date.now()+off,hm=t=>new Date(t).toLocaleTimeString('pt-AO',{hour:'2-digit',minute:'2-digit'});
+
+  // ---------- PERFIL ----------
+  async function seguir(u,jaSigo){
+    const x={};x['seguindo/'+uid+'/'+u]=jaSigo?null:true;x['seguidores/'+u+'/'+uid]=jaSigo?null:true;
+    await db.ref().update(x);
+    if(!jaSigo)db.ref('notif/'+u+'/seg_'+uid).set({k:'seguiu',d:uid,n:nome,x:'👤',t:TS()}).catch(()=>{});
+  }
+  async function verPerfil(u,n){
+    const {w,c}=tela('<div id="pfBox" style="text-align:center;margin-top:14px"><p class="aviso">A carregar…</p></div>');
+    const box=c.querySelector('#pfBox');
+    const [ps,sg,sd]=await Promise.all([db.ref('perfis/'+u).once('value'),db.ref('seguidores/'+u).once('value'),db.ref('seguindo/'+u).once('value')]);
+    const p=ps.val()||{};let seg=sg.hasChild(uid),ns=sg.numChildren();
+    box.innerHTML='';
+    const a=avatar(p,p.nome||n,96);a.style.margin='0 auto 10px';box.appendChild(a);
+    const h=document.createElement('h3');h.style.color='var(--dourado)';h.textContent=p.nome||n;box.appendChild(h);
+    const l=(t,st)=>{const e=document.createElement('div');e.textContent=t;e.style.cssText=st||'font-size:14px;margin:4px 0';box.appendChild(e);return e;};
+    l('🎓 '+(p.curso||'—'));
+    if(p.bio)l(p.bio,'font-size:14px;margin:8px 0;white-space:pre-wrap');
+    if(p.aj)l('🤝 Posso ajudar em: '+p.aj);
+    const cont=l('','font-size:13px;color:#8696a0;margin:8px 0'),nd=sd.numChildren();
+    const pc=()=>{cont.textContent=ns+' seguidores · '+nd+' a seguir';};pc();
+    const bt=(t,f)=>{const b=document.createElement('button');b.className='btn alt';b.textContent=t;b.onclick=f;box.appendChild(b);return b;};
+    if(u===uid)bt('✏️ Editar o meu perfil',()=>{w.remove();editar();});
+    else{
+      const bs=bt(seg?'✅ A seguir':'➕ Seguir',async()=>{try{await seguir(u,seg);seg=!seg;ns+=seg?1:-1;bs.textContent=seg?'✅ A seguir':'➕ Seguir';pc();}catch(e){alert('Não foi possível.');}});
+      if(window.abrirPrivado)bt('💬 Mensagem',()=>{w.remove();window.abrirPrivado(u,p.nome||n);});
+    }
+  }
+  function editar(){
+    const {w,c}=tela('<h3 style="color:var(--dourado)">🖼️ O meu perfil</h3><div id="edAv" style="display:flex;justify-content:center;margin:10px 0"></div><button class="btn alt" id="edF">📷 Mudar foto</button><textarea id="edB" rows="3" maxlength="150" placeholder="Biografia (ex.: Estudo Informática e gosto de Matemática)" style="width:100%;padding:12px;margin:8px 0;background:var(--card);color:var(--text);border:2px solid transparent;border-radius:12px;font-size:16px;font-family:inherit;resize:none"></textarea><input id="edA" maxlength="80" placeholder="Posso ajudar em… (ex.: Matemática, Física)"><button class="btn" id="edS">Guardar</button>');
+    let foto=null;
+    const mostra=p=>{const e=c.querySelector('#edAv');e.innerHTML='';e.appendChild(avatar(p,nome,90));};
+    db.ref('perfis/'+uid).once('value').then(s=>{const p=s.val()||{};c.querySelector('#edB').value=p.bio||'';c.querySelector('#edA').value=p.aj||'';mostra(p);});
+    c.querySelector('#edF').onclick=async()=>{const f=await escolher();if(!f)return;try{foto=await comp(f,160,.75,15000);mostra({foto});}catch(e){alert('Imagem muito grande.');}};
+    c.querySelector('#edS').onclick=()=>{
+      const x={bio:c.querySelector('#edB').value.trim().slice(0,150),aj:c.querySelector('#edA').value.trim().slice(0,80)};
+      if(foto)x.foto=foto;
+      db.ref('perfis/'+uid).update(x).then(()=>{w.remove();alert('Perfil guardado ✅');}).catch(()=>alert('Não foi possível guardar.'));
+    };
+  }
+  window.verPerfil=verPerfil;
+
+  // ---------- STORIES (24 h) ----------
+  async function criarStory(){
+    const f=await escolher();if(!f)return;
+    let img;try{img=await comp(f,720,.75,100000);}catch(e){return alert('Imagem muito grande.');}
+    const leg=(prompt('Legenda (opcional):')||'').slice(0,80);
+    try{
+      const k=db.ref('fotos').push().key,u={};
+      const old=(await db.ref('stories/'+uid+'/k').once('value')).val();if(old)u['fotos/'+old]=null;
+      u['fotos/'+k]={uid,d:img};u['stories/'+uid]={n:nome,c:cursoAtual,k,x:leg,t:TS(),ate:ago()+86300000};
+      await db.ref().update(u);
+    }catch(e){alert('Não foi possível publicar o story.');}
+  }
+  async function verStory(u,v){
+    const w=document.createElement('div');
+    w.style.cssText='position:fixed;inset:0;background:#000;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center';
+    w.innerHTML='<div style="position:absolute;top:0;left:0;right:0;padding:14px 12px 10px;color:#fff;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(#000b,transparent);z-index:2"><span class="sn"></span><span><span class="sv" style="margin-right:12px"></span><b class="sd" style="cursor:pointer;padding:6px 10px;display:none">🗑️</b><b class="sx" style="cursor:pointer;padding:6px 10px">✕</b></span></div><div style="position:absolute;left:12px;right:12px;top:6px;height:3px;background:#fff4"><div class="sb" style="height:100%;width:0;background:#fff;transition:width 9s linear"></div></div><img style="max-width:100%;max-height:78vh;display:none"><div class="sl" style="color:#fff;padding:14px;text-align:center"></div>';
+    w.querySelector('.sn').textContent=v.n+' · '+v.c;w.querySelector('.sl').textContent=v.x||'';
+    document.body.appendChild(w);
+    const fecha=()=>{clearTimeout(tm);w.remove();};let tm=setTimeout(fecha,10000);
+    w.querySelector('.sx').onclick=fecha;
+    db.ref('fotos/'+v.k+'/d').once('value').then(s=>{const d=s.val();if(d&&OK.test(d)){const i=w.querySelector('img');i.src=d;i.style.display='block';setTimeout(()=>{w.querySelector('.sb').style.width='100%';},50);}else w.querySelector('.sl').textContent='Story indisponível.';});
+    if(u===uid){
+      db.ref('storyViews/'+uid).once('value').then(s=>{w.querySelector('.sv').textContent='👁️ '+s.numChildren();});
+      const d=w.querySelector('.sd');d.style.display='inline';
+      d.onclick=()=>{const x={};x['stories/'+uid]=null;x['fotos/'+v.k]=null;db.ref().update(x);fecha();};
+    }else db.ref('storyViews/'+u+'/'+uid).set(true).catch(()=>{});
+  }
+  function pintarStories(){
+    const R=$('stRow');if(!R)return;R.innerHTML='';
+    const add=document.createElement('div');add.style.cssText='text-align:center;cursor:pointer;flex-shrink:0;width:64px';
+    add.innerHTML='<div style="width:56px;height:56px;border-radius:50%;border:2px dashed var(--dourado);display:flex;align-items:center;justify-content:center;font-size:24px;margin:3px auto">➕</div><small style="font-size:11px">O teu story</small>';
+    add.onclick=criarStory;R.appendChild(add);
+    Object.entries(st).filter(([u,v])=>v&&v.ate>ago()).sort((a,b)=>((b[0]===uid)-(a[0]===uid))||(seguindo.has(b[0])-seguindo.has(a[0]))||b[1].t-a[1].t).forEach(([u,v])=>{
+      const d=document.createElement('div');d.style.cssText='text-align:center;cursor:pointer;flex-shrink:0;width:64px';
+      const ring=document.createElement('div');ring.style.cssText='padding:3px;border-radius:50%;background:conic-gradient(#ffb800,#e63946,#00d26a,#ffb800);width:62px;height:62px;margin:0 auto';
+      const a=avatar(null,v.n,56);a.style.border='2px solid var(--bg)';ring.appendChild(a);
+      const s=document.createElement('small');s.style.fontSize='11px';s.textContent=u===uid?'O meu':String(v.n).slice(0,9);
+      d.append(ring,s);d.onclick=()=>verStory(u,v);R.appendChild(d);
+    });
+  }
+
+  // ---------- GRUPOS ----------
+  const aG=aba('grupos','👥 Grupos','<div id="grL" style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="barra-topo">👥 Grupos de estudo</div><div class="dic"><div class="config-card" style="margin-bottom:10px"><h3>➕ Criar grupo</h3><input id="grN" maxlength="30" placeholder="Nome (ex.: Matemática 10ª classe)"><input id="grT" maxlength="60" placeholder="Tema ou descrição (opcional)"><button class="btn" id="grC">Criar e entrar</button></div><input id="grQ" placeholder="🔎 Procurar grupos…"><div id="grLista"></div></div></div><div id="grChat" style="display:none;flex:1;min-height:0;flex-direction:column"><div class="barra-topo" style="display:flex;align-items:center;gap:8px"><button class="icon-btn" id="grV" style="width:34px;height:34px">←</button><span id="grNome" style="flex:1;text-align:left"></span><button class="icon-btn" id="grX" style="width:34px;height:34px;display:none">🗑️</button></div><div class="msgs" id="grMsgs"></div><div class="input-area"><textarea id="grTxt" rows="1" maxlength="500" placeholder="Escreve para o grupo…"></textarea><button class="icon-btn" id="grE">➤</button></div></div>',()=>{if(!gAtual)listaG();});
+  function listaG(){
+    const q=($('grQ').value||'').toLowerCase(),L=$('grLista');L.innerHTML='';
+    const es=Object.entries(gs).filter(([g,v])=>v&&(!q||(v.n+' '+(v.x||'')).toLowerCase().includes(q))).sort((a,b)=>(mg.has(b[0])-mg.has(a[0]))||b[1].t-a[1].t);
+    if(!es.length)L.innerHTML='<p class="aviso">Ainda não há grupos. Cria o primeiro! 🌱</p>';
+    es.forEach(([g,v])=>{
+      const d=document.createElement('div');d.className='item';d.style.cursor='pointer';d.innerHTML='<b></b><br><small style="color:#8696a0;font-weight:400"></small>';
+      d.querySelector('b').textContent=(mg.has(g)?'✅ ':'👥 ')+v.n;d.querySelector('small').textContent=v.x||'Grupo de estudo';
+      d.onclick=()=>abrirG(g,v);L.appendChild(d);
+    });
+  }
+  async function abrirG(g,v){
+    if(!mg.has(g)){
+      if(!confirm('Entrar no grupo "'+v.n+'"?'))return;
+      const x={};x['membros/'+g+'/'+uid]=true;x['meusgrupos/'+uid+'/'+g]=true;
+      try{await db.ref().update(x);mg.add(g);}catch(e){return alert('Não foi possível entrar.');}
+    }
+    gAtual=g;trocarTab('grupos',aG);
+    $('grL').style.display='none';$('grChat').style.display='flex';
+    $('grNome').textContent='👥 '+v.n;$('grX').style.display=v.d===uid?'inline-block':'none';
+    $('grMsgs').innerHTML='';if(window.__sepReset)window.__sepReset('grMsgs');
+    if(gRef)gRef.off();
+    const r=db.ref('gmsgs/'+g).limitToLast(80);gRef=r;
+    r.on('child_added',s=>{
+      const m=s.val();if(!m||!m.t)return;
+      window.__sepData('grMsgs',m.t);const minha=m.uid===uid;
+      addMsg('grMsgs',m.n,(minha?'':'<div class="nome">'+esc(m.n)+'</div>')+esc(m.x)+'<div class="hora">'+hm(m.t)+'</div>',minha?'mine':'');
+    },()=>addMsg('grMsgs','Sistema','⚠️ Sem permissão para ler este grupo.','bot'));
+  }
+  function enviarG(){
+    const t=$('grTxt').value.trim();if(!t||!gAtual)return;
+    const k=db.ref('gmsgs/'+gAtual).push().key,x={};
+    x['gmsgs/'+gAtual+'/'+k]={uid,n:nome,x:t.slice(0,500),t:TS()};x['limite/'+uid]=TS();
+    $('grTxt').value='';$('grTxt').style.height='auto';
+    db.ref().update(x).catch(()=>alert('Mensagem não enviada. Espera 2 segundos entre mensagens.'));
+  }
+  $('grE').onclick=enviarG;
+  $('grTxt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!matchMedia('(pointer:coarse)').matches){e.preventDefault();enviarG();}});
+  $('grTxt').addEventListener('input',()=>{const t=$('grTxt');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,120)+'px';});
+  $('grV').onclick=()=>{gAtual=null;if(gRef){gRef.off();gRef=null;}$('grChat').style.display='none';$('grL').style.display='flex';listaG();};
+  $('grX').onclick=()=>{if(!gAtual||!confirm('Apagar este grupo para todos?'))return;const g=gAtual;db.ref('grupos/'+g).remove().then(()=>$('grV').onclick()).catch(()=>alert('Não foi possível apagar.'));};
+  $('grQ').addEventListener('input',listaG);
+  $('grC').onclick=()=>{
+    const n=$('grN').value.trim(),t=$('grT').value.trim();if(n.length<3)return alert('Dá um nome ao grupo (mín. 3 letras).');
+    const g=db.ref('grupos').push().key,x={};
+    x['grupos/'+g]={n:n.slice(0,30),x:t.slice(0,60),d:uid,t:TS()};x['membros/'+g+'/'+uid]=true;x['meusgrupos/'+uid+'/'+g]=true;
+    db.ref().update(x).then(()=>{mg.add(g);$('grN').value='';$('grT').value='';}).catch(()=>alert('Não foi possível criar o grupo.'));
+  };
+
+  // ---------- LIGAR TUDO AO ENTRAR ----------
+  function iniciar(){
+    db.ref('.info/serverTimeOffset').once('value').then(s=>{off=s.val()||0;});
+    db.ref('seguindo/'+uid).on('value',s=>{seguindo=new Set(Object.keys(s.val()||{}));pintarStories();filtrar();});
+    db.ref('stories').on('value',s=>{st=s.val()||{};pintarStories();});
+    db.ref('meusgrupos/'+uid).on('value',s=>{mg=new Set(Object.keys(s.val()||{}));listaG();});
+    db.ref('grupos').limitToLast(60).on('value',s=>{gs=s.val()||{};listaG();});
+    // faixa de stories e filtro no Mural
+    const dic=document.querySelector('#mural .dic');
+    if(dic&&!$('stRow')){
+      const r=document.createElement('div');r.id='stRow';r.style.cssText='display:flex;gap:10px;overflow-x:auto;padding:4px 0 10px';dic.insertBefore(r,dic.firstChild);
+      const f=document.createElement('div');f.style.cssText='display:flex;gap:8px;margin-bottom:10px';
+      f.innerHTML='<button class="btn alt" data-f="t" style="margin:0">Todos</button><button class="btn alt" data-f="s" style="margin:0">Seguindo</button>';
+      dic.insertBefore(f,$('poLista'));
+      f.querySelectorAll('button').forEach(b=>{b.onclick=()=>{modoMural=b.dataset.f;filtrar();};});
+      new MutationObserver(filtrar).observe($('poLista'),{childList:true});
+      pintarStories();filtrar();
+    }
+    // cartão na Config
+    const g=document.querySelector('#config .config-grid');
+    if(g&&!$('cfPerfil')){
+      const c=document.createElement('div');c.className='config-card';c.id='cfPerfil';
+      c.innerHTML='<h3>🖼️ Foto e biografia</h3><p class="aviso">Aparecem no teu perfil público.</p><button class="btn alt" id="cfV">👤 Ver o meu perfil</button><button class="btn alt" id="cfE">✏️ Editar foto e biografia</button>';
+      g.insertBefore(c,g.lastElementChild);
+      c.querySelector('#cfV').onclick=()=>verPerfil(uid,nome);c.querySelector('#cfE').onclick=editar;
+    }
+  }
+  function filtrar(){
+    const so=modoMural==='s';
+    document.querySelectorAll('#poLista .item').forEach(e=>{e.style.display=(!so||e.dataset.u===uid||seguindo.has(e.dataset.u))?'':'none';});
+    document.querySelectorAll('#mural [data-f]').forEach(b=>{b.style.background=b.dataset.f===modoMural?'#ffb80055':'';});
+  }
+  let ini=false;const _a=window.abrirApp;
+  window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
+})();
+
+    
