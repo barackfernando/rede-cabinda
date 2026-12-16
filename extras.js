@@ -1514,8 +1514,9 @@ window.abrirApp=async function(...a){
   const css=document.createElement('style');
   css.textContent='#navInf button.on{color:var(--dourado)}#navInf button.on::before{content:"";position:absolute;top:0;left:25%;right:25%;height:3px;border-radius:0 0 3px 3px;background:var(--dourado)}#tabsApp.um{display:none!important}';
   document.head.appendChild(css);
+  const logadoAgora=()=>{const h=$('headerApp');if(!h||getComputedStyle(h).display==='none')return false;return ![...document.querySelectorAll('.tela')].some(t=>getComputedStyle(t).display!=='none');};
   function atualizar(){
-    const logado=tabs.style.display!=='none';
+    const logado=logadoAgora();
     bar.style.display=logado?'block':'none';
     cont.style.paddingBottom=logado?'calc(62px + env(safe-area-inset-bottom,0px))':'';
     if(!logado)return;
@@ -1536,7 +1537,7 @@ window.abrirApp=async function(...a){
   const _a=window.abrirApp;
   window.abrirApp=async function(...a){
     await _a.apply(this,a);
-    if(!abriu&&tabs.style.display!=='none'){abriu=true;setTimeout(()=>{const m=[...tabs.children].find(t=>/Mural/.test(t.textContent));if(m)m.click();atualizar();},300);}
+    if(!abriu&&logadoAgora()){abriu=true;setTimeout(()=>{const m=[...tabs.children].find(t=>/Mural/.test(t.textContent));if(m)m.click();atualizar();},300);}
   };
   setInterval(atualizar,1000);
 
