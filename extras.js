@@ -1474,7 +1474,7 @@ window.abrirApp=async function(...a){
     Lt.innerHTML=es.length?'':'<p class="aviso">Sem avisos por agora. Quando alguém gostar ou comentar as tuas publicações, aparece aqui. 🌱</p>';
     es.forEach(([k,v])=>{
       const d=document.createElement('div');d.className='item';d.style.cursor='pointer';
-      d.textContent=({curtida:'❤️ ',comentario:'💬 ',seguiu:'👤 '}[v.k]||'🔔 ')+v.n+({curtida:' gostou da tua publicação: ',comentario:' comentou: ',seguiu:' começou a seguir-te'}[v.k]||': ')+(v.k==='seguiu'?'':v.x)+'  · '+ha(v.t);
+      d.textContent=({curtida:'❤️ ',comentario:'💬 ',seguiu:'👤 ',resposta:'🙋 ',melhor:'🏆 '}[v.k]||'🔔 ')+v.n+({curtida:' gostou da tua publicação: ',comentario:' comentou: ',seguiu:' começou a seguir-te',resposta:' respondeu à tua dúvida: ',melhor:' escolheu a tua resposta como a melhor: '}[v.k]||': ')+(v.k==='seguiu'?'':v.x)+'  · '+ha(v.t);
       d.onclick=()=>trocarTab('mural',aM);Lt.appendChild(d);
     });
     marca(aN,ativa('notifs')?0:es.filter(([k,v])=>v.t>nv).length);
@@ -1496,7 +1496,7 @@ window.abrirApp=async function(...a){
 /* ========== 18. NAVEGAÇÃO INFERIOR (5 grupos) + REGISTO DE ERROS ========== */
 (function(){
   const $=id=>document.getElementById(id),tabs=$('tabsApp'),cont=document.querySelector('.container');
-  const G=[{ic:'🏠',rot:'Início',ks:['Mural','Estados','Avisos']},{ic:'💬',rot:'Conversas',ks:['Geral','Curso','Privado','Grupos']},{ic:'🤖',rot:'IA',ks:['IA']},{ic:'🌍',rot:'Cultura',ks:['Dicionário','Desafio','África']},{ic:'👤',rot:'Perfil',ks:['Config','Admin']}];
+  const G=[{ic:'🏠',rot:'Início',ks:['Mural','Estados','Avisos']},{ic:'💬',rot:'Conversas',ks:['Geral','Curso','Privado','Grupos']},{ic:'📚',rot:'Estudo',ks:['Dúvidas','Salas','Quiz','IA']},{ic:'🌍',rot:'Cultura',ks:['Dicionário','Desafio','África']},{ic:'👤',rot:'Perfil',ks:['Config','Admin']}];
   const txt=t=>(t.textContent||'').replace(/\d+\+?$/,'').trim();
   const grupoDe=t=>{const x=txt(t);return G.findIndex(g=>g.ks.some(k=>k==='IA'?/\bIA\b/.test(x):x.includes(k)));};
   let atual=1,abriu=false;const ultimo={};
@@ -1768,5 +1768,201 @@ window.abrirApp=async function(...a){
     document.querySelectorAll('#mural [data-f]').forEach(b=>{b.style.background=b.dataset.f===modoMural?'#ffb80055':'';});
   }
   let ini=false;const _a=window.abrirApp;
+  window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
+})();
+
+/* ========== 20. FASE C: DÚVIDAS, SALAS DE ESTUDO E QUIZ DA IA ========== */
+(function(){
+  const $=id=>document.getElementById(id),TS=()=>firebase.database.ServerValue.TIMESTAMP;
+  const ler=(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:v;}catch(e){return d;}};
+  const gr=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+  const tabs=$('tabsApp'),refIA=[...tabs.children].find(t=>(t.getAttribute('onclick')||'').includes("'ia'"))||tabs.lastElementChild;
+  function aba(id,rot,html){
+    const a=document.createElement('div');a.className='tab';a.textContent=rot;a.onclick=function(){trocarTab(id,this);};
+    tabs.insertBefore(a,refIA);
+    const p=document.createElement('div');p.id=id;p.className='painel';p.innerHTML=html;document.querySelector('.container').appendChild(p);return a;
+  }
+  function tela(html){
+    const w=document.createElement('div');w.style.cssText='position:fixed;inset:0;background:#000d;z-index:160;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px';
+    const c=document.createElement('div');c.style.cssText='width:100%;max-width:560px;background:var(--bg2);border-radius:18px;padding:18px;position:relative';
+    c.innerHTML='<button class="icon-btn" style="position:absolute;top:10px;right:10px;width:34px;height:34px">✕</button>'+html;
+    c.firstChild.onclick=()=>w.remove();w.onclick=e=>{if(e.target===w)w.remove();};w.appendChild(c);document.body.appendChild(w);return {w,c};
+  }
+  const TA='width:100%;padding:12px;background:var(--card);color:var(--text);border:2px solid transparent;border-radius:12px;font-size:16px;font-family:inherit;resize:none;margin:6px 0';
+  let off=0,admin=false,ini=false,dvs={},estF={},nomes={},fDv='t',ses=null,tmrS=null;
+  const ago=()=>Date.now()+off;
+  const ha=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'agora':m<60?m+' min':m<1440?Math.floor(m/60)+' h':new Date(t).toLocaleDateString('pt-AO',{day:'numeric',month:'short'});};
+  const hmin=m=>m>=60?Math.floor(m/60)+' h '+(m%60)+' min':m+' min';
+
+  // ---------- DÚVIDAS ----------
+  aba('duvidas','❓ Dúvidas','<div class="barra-topo">❓ Dúvidas da turma</div><div class="dic"><div class="config-card" style="margin-bottom:10px"><h3>Pergunta à turma</h3><input id="dvD" maxlength="30" placeholder="Disciplina (ex.: Matemática)"><textarea id="dvX" rows="3" maxlength="300" placeholder="Qual é a tua dúvida?" style="'+TA+'"></textarea><button class="btn" id="dvP">Perguntar</button></div><h3 class="sec">🏅 Quem mais ajuda</h3><div id="dvRk" style="font-size:14px;margin-bottom:8px"></div><div id="dvF" style="display:flex;gap:8px;margin-bottom:8px"><button class="btn alt" data-f="t" style="margin:0">Todas</button><button class="btn alt" data-f="a" style="margin:0">Sem resposta</button><button class="btn alt" data-f="r" style="margin:0">Resolvidas</button></div><div id="dvL"></div></div>');
+  $('dvP').onclick=()=>{
+    const d=$('dvD').value.trim(),x=$('dvX').value.trim();
+    if(d.length<2||x.length<8)return alert('Escreve a disciplina e a dúvida (mín. 8 letras).');
+    const k=db.ref('duvidas').push().key,u={};u['duvidas/'+k]={uid,n:nome,c:cursoAtual,d:d.slice(0,30),x:x.slice(0,300),t:TS()};u['limite/'+uid]=TS();
+    db.ref().update(u).then(()=>{$('dvX').value='';}).catch(()=>alert('Não foi possível publicar. Espera uns segundos entre perguntas.'));
+  };
+  $('dvF').querySelectorAll('button').forEach(b=>{b.onclick=()=>{fDv=b.dataset.f;pintarDv();};});
+  function pintarDv(){
+    const L=$('dvL');if(!L)return;
+    $('dvF').querySelectorAll('button').forEach(b=>{b.style.background=b.dataset.f===fDv?'#ffb80055':'';});
+    const es=Object.entries(dvs).filter(([k,v])=>v&&(fDv==='t'||(fDv==='a'?!v.ok:!!v.ok))).sort((a,b)=>b[1].t-a[1].t);
+    L.innerHTML=es.length?'':'<p class="aviso">Nenhuma dúvida aqui. Sê o primeiro a perguntar! 🌱</p>';
+    es.forEach(([k,v])=>{
+      const d=document.createElement('div');d.className='item';d.style.cursor='pointer';
+      d.innerHTML='<span class="ctag"></span> <b></b> <small style="color:#8696a0;font-weight:400"></small><div class="q" style="margin-top:4px;font-weight:400"></div><div class="s" style="font-size:12px;margin-top:4px"></div>';
+      d.querySelector('.ctag').textContent=v.d;d.querySelector('b').textContent=v.n;d.querySelector('small').textContent='· '+ha(v.t);
+      d.querySelector('.q').textContent=v.x.length>140?v.x.slice(0,140)+'…':v.x;
+      const s=d.querySelector('.s');s.textContent=v.ok?'✅ Resolvida':'💬 Aberta — toca para responder';s.style.color=v.ok?'var(--verde)':'var(--dourado)';
+      d.onclick=()=>abrirDv(k,v);L.appendChild(d);
+    });
+  }
+  function abrirDv(id,v){
+    const {w,c}=tela('<span class="ctag"></span> <b></b><div class="q" style="margin:8px 0;white-space:pre-wrap"></div><button class="btn alt" id="dvIA" style="margin-top:0">🤖 Sugestão da IA</button><div id="dvSug" style="display:none;margin:8px 0;padding:10px;border-radius:12px;background:var(--card);font-size:14px;white-space:pre-wrap"></div><h3 class="sec">Respostas</h3><div id="dvR"></div><textarea id="dvRx" rows="2" maxlength="400" placeholder="Escreve a tua resposta…" style="'+TA+'"></textarea><button class="btn" id="dvRe">Responder</button><button class="btn danger" id="dvDel" style="display:none">🗑️ Apagar dúvida</button>');
+    c.querySelector('.ctag').textContent=v.d;c.querySelector('b').textContent=v.n+' · '+v.c;c.querySelector('.q').textContent=v.x;
+    const ref=db.ref('respostas/'+id);
+    ref.on('child_added',s=>{
+      const r=s.val();if(!r)return;
+      const e=document.createElement('div');e.className='item';e.innerHTML='<b></b> <small style="color:#8696a0;font-weight:400"></small><div class="x" style="font-weight:400;white-space:pre-wrap"></div>';
+      e.querySelector('b').textContent=(v.ok===s.key?'✅ ':'')+r.n;e.querySelector('small').textContent='· '+ha(r.t);e.querySelector('.x').textContent=r.x;
+      if(v.ok===s.key)e.style.borderLeftColor='var(--verde)';
+      if(v.uid===uid&&r.uid!==uid&&!v.ok){
+        const b=document.createElement('button');b.className='btn alt';b.textContent='✅ Esta é a melhor resposta';b.style.cssText='width:auto;padding:8px 12px;font-size:13px;margin:6px 0 0';
+        b.onclick=async()=>{
+          try{
+            await db.ref('duvidas/'+id+'/ok').set(s.key);
+            await db.ref('reput/'+r.uid+'/'+id).set(true).catch(()=>{});
+            db.ref('notif/'+r.uid+'/mel_'+id).set({k:'melhor',d:uid,n:nome,x:v.x.slice(0,80),t:TS(),p:id}).catch(()=>{});
+            ref.off();w.remove();alert('Melhor resposta escolhida ✅ Obrigado por ajudares a turma!');
+          }catch(e){alert('Não foi possível marcar.');}
+        };
+        e.appendChild(b);
+      }
+      c.querySelector('#dvR').appendChild(e);
+    });
+    c.querySelector('#dvRe').onclick=()=>{
+      const x=c.querySelector('#dvRx').value.trim();if(x.length<2)return;
+      const rk=ref.push().key,u={};u['respostas/'+id+'/'+rk]={uid,n:nome,x:x.slice(0,400),t:TS()};
+      if(v.uid!==uid)u['notif/'+v.uid+'/dv_'+rk]={k:'resposta',d:uid,n:nome,x:x.slice(0,80),t:TS(),p:id};
+      c.querySelector('#dvRx').value='';db.ref().update(u).catch(()=>alert('Resposta não enviada.'));
+    };
+    c.querySelector('#dvIA').onclick=async()=>{
+      const sg=c.querySelector('#dvSug');sg.style.display='block';sg.textContent='🤖 A pensar…';
+      try{const d=await window.chamarGroq([{role:'user',content:('Responde de forma curta, clara e correta a esta dúvida de estudo ('+v.d+'): '+v.x).slice(0,1400)}]);sg.textContent='🤖 Sugestão da IA (confirma com os teus livros):\n'+String(d.choices[0].message.content||'').trim();}
+      catch(e){sg.textContent='A IA não conseguiu responder agora. Tenta outra vez.';}
+    };
+    if(v.uid===uid||admin){const b=c.querySelector('#dvDel');b.style.display='block';b.onclick=()=>{if(confirm('Apagar esta dúvida?'))db.ref('duvidas/'+id).remove().then(()=>{ref.off();w.remove();});};}
+  }
+  async function nomeDe(u){if(nomes[u])return nomes[u];try{nomes[u]=(await db.ref('perfis/'+u+'/nome').once('value')).val()||'Aluno';}catch(e){nomes[u]='Aluno';}return nomes[u];}
+  async function pintarRk(snap){
+    const el=$('dvRk');if(!el)return;
+    const top=Object.entries(snap.val()||{}).map(([u,o])=>[u,Object.keys(o||{}).length]).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    if(!top.length){el.textContent='Ainda ninguém. Responde às dúvidas e escolhe a melhor resposta! 🌱';return;}
+    const ns=await Promise.all(top.map(t=>nomeDe(t[0])));
+    el.textContent=top.map((t,i)=>(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+ns[i]+' — '+t[1]+(t[1]===1?' melhor resposta':' melhores respostas')).join('\n');el.style.whiteSpace='pre-line';
+  }
+
+  // ---------- SALAS DE ESTUDO ----------
+  aba('salas','⏱️ Salas','<div class="barra-topo">⏱️ Salas de estudo</div><div class="dic"><div class="config-card" style="margin-bottom:10px"><h3>Estuda com a Rede</h3><div id="slRel" style="font-size:44px;font-weight:700;text-align:center;margin:6px 0;color:var(--dourado)">00:00</div><input id="slD" maxlength="30" placeholder="O que vais estudar? (ex.: Física)"><select id="slT"><option value="25">25 minutos</option><option value="45">45 minutos</option><option value="60">1 hora</option><option value="90">1 h 30</option></select><button class="btn" id="slI">▶️ Começar a estudar</button><button class="btn alt" id="slP" style="display:none">⏹️ Parar</button></div><h3 class="sec">📚 Em estudo agora</h3><div id="slA"></div><h3 class="sec">🏆 Quem mais estudou esta semana</h3><div id="slR"></div></div>');
+  const semana=()=>{const d=new Date(ago()),t=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));t.setUTCDate(t.getUTCDate()+4-(t.getUTCDay()||7));const a=new Date(Date.UTC(t.getUTCFullYear(),0,1));return t.getUTCFullYear()+'-W'+String(Math.ceil(((t-a)/864e5+1)/7)).padStart(2,'0');};
+  function creditar(min){
+    min=Math.min(120,Math.max(0,Math.floor(min)));if(min<1)return;
+    db.ref('tempo/'+semana()+'/'+uid).transaction(c=>({n:nome,m:Math.min(10080,((c&&c.m)||0)+min)})).catch(()=>{});
+  }
+  function correr(){
+    clearInterval(tmrS);$('slI').style.display='none';$('slP').style.display='block';
+    const tick=()=>{const r=Math.max(0,ses.fim-ago());$('slRel').textContent=String(Math.floor(r/60000)).padStart(2,'0')+':'+String(Math.floor(r/1000)%60).padStart(2,'0');if(r<=0)terminar(true);};
+    tick();tmrS=setInterval(tick,1000);
+  }
+  function terminar(completo){
+    clearInterval(tmrS);if(!ses)return;
+    const min=completo?ses.min:Math.floor((ago()-ses.ini)/60000);
+    creditar(min);gr('sessaoEst','');db.ref('estados/'+uid).remove().catch(()=>{});
+    ses=null;$('slRel').textContent='00:00';$('slI').style.display='block';$('slP').style.display='none';
+    if(completo){try{navigator.vibrate&&navigator.vibrate([200,100,200]);tocarSom();}catch(e){}alert('🎉 Sessão concluída! +'+min+' minutos de estudo.');}
+  }
+  $('slI').onclick=()=>{
+    const d=$('slD').value.trim();if(d.length<2)return alert('Diz o que vais estudar.');
+    const min=parseInt($('slT').value);ses={ini:ago(),fim:ago()+min*60000,d:d.slice(0,30),min};gr('sessaoEst',JSON.stringify(ses));
+    db.ref('estados/'+uid).set({n:nome,c:cursoAtual,k:'estudo',x:ses.d,t:TS(),ate:ses.fim}).catch(()=>{});
+    correr();
+  };
+  $('slP').onclick=()=>{if(confirm('Parar a sessão? Só conta o tempo que já estudaste.'))terminar(false);};
+  function pintarAgora(){
+    const L=$('slA');if(!L)return;const ag=ago();
+    const es=Object.entries(estF).filter(([u,v])=>v&&v.k==='estudo'&&v.ate>ag).sort((a,b)=>a[1].ate-b[1].ate);
+    L.innerHTML=es.length?'':'<p class="aviso">Ninguém a estudar agora. Começa tu e puxa a turma! 📚</p>';
+    es.forEach(([u,v])=>{
+      const d=document.createElement('div');d.className='item';d.innerHTML='<b></b> <span class="ctag"></span><br><span class="x"></span><br><small style="color:#8696a0;font-weight:400"></small>';
+      d.querySelector('b').textContent=v.n;d.querySelector('.ctag').textContent=v.c;d.querySelector('.x').textContent='📚 '+v.x;
+      d.querySelector('small').textContent='termina em '+hmin(Math.max(1,Math.round((v.ate-ag)/60000)));
+      if(u!==uid&&window.abrirPrivado){const b=document.createElement('button');b.className='btn alt';b.textContent='💬 Estudar juntos';b.style.cssText='width:auto;padding:8px 12px;font-size:13px;margin:6px 0 0';b.onclick=()=>window.abrirPrivado(u,v.n,'Vamos estudar juntos '+v.x+'?');d.appendChild(b);}
+      L.appendChild(d);
+    });
+  }
+  function pintarSemana(snap){
+    const L=$('slR');if(!L)return;
+    const es=Object.values(snap.val()||{}).filter(v=>v&&v.m).sort((a,b)=>b.m-a.m).slice(0,10);
+    L.innerHTML=es.length?'':'<p class="aviso">Esta semana ainda ninguém estudou. Sê o primeiro! 🏁</p>';
+    es.forEach((v,i)=>{const d=document.createElement('div');d.className='rank';const a=document.createElement('span'),b=document.createElement('b');a.textContent=(['🥇','🥈','🥉'][i]||(i+1)+'.')+' '+v.n;b.textContent=hmin(v.m);d.append(a,b);L.appendChild(d);});
+  }
+
+  // ---------- QUIZ DA IA ----------
+  aba('quiz','🧠 Quiz','<div class="barra-topo">🧠 Quiz criado pela IA</div><div class="dic"><div id="qzIn"><textarea id="qzT" rows="6" maxlength="900" placeholder="Cola aqui os teus apontamentos, ou escreve só um tema (ex.: Leis de Newton)…" style="'+TA+'"></textarea><button class="btn" id="qzG">🧠 Criar quiz</button><p class="aviso">A IA cria 5 perguntas de escolha múltipla. Ela pode errar, por isso confirma com os teus livros e apontamentos.</p></div><div id="qzJ" style="display:none"></div></div>');
+  function jogarQuiz(qs){
+    $('qzIn').style.display='none';const J=$('qzJ');J.style.display='block';let i=0,ac=0;
+    const nova=()=>{J.style.display='none';$('qzIn').style.display='block';};
+    function mostrar(){
+      J.innerHTML='';
+      if(i>=qs.length){
+        const r=document.createElement('div');r.className='dia';r.innerHTML='<small>Resultado</small><b></b>';r.querySelector('b').textContent=ac+' / '+qs.length+(ac===qs.length?' 🎉':'');J.appendChild(r);
+        const b1=document.createElement('button');b1.className='btn';b1.textContent='🔁 Refazer';b1.onclick=()=>{i=0;ac=0;mostrar();};
+        const b2=document.createElement('button');b2.className='btn alt';b2.textContent='📝 Novo quiz';b2.onclick=nova;J.append(b1,b2);return;
+      }
+      const q=qs[i],t=document.createElement('div');t.style.cssText='font-size:18px;font-weight:700;margin:10px 0';t.textContent=(i+1)+'/'+qs.length+' · '+q.p;J.appendChild(t);
+      const ex=document.createElement('div');ex.style.cssText='font-size:14px;margin:8px 0;display:none';
+      q.o.forEach((o,k)=>{
+        const b=document.createElement('button');b.className='opt';b.textContent=String(o);
+        b.onclick=()=>{
+          if(J.dataset.r==='1')return;J.dataset.r='1';
+          [...J.querySelectorAll('.opt')].forEach((x,n)=>{if(n===q.c)x.classList.add('ok');});
+          if(k===q.c)ac++;else b.classList.add('no');
+          ex.style.display='block';ex.textContent='💡 '+(q.e||'');
+          const nx=document.createElement('button');nx.className='btn';nx.textContent=i+1<qs.length?'Seguinte ➡️':'Ver resultado';nx.onclick=()=>{J.dataset.r='';i++;mostrar();};J.appendChild(nx);
+        };
+        J.appendChild(b);
+      });
+      J.appendChild(ex);
+    }
+    J.dataset.r='';mostrar();
+  }
+  $('qzG').onclick=async()=>{
+    const t=$('qzT').value.trim();if(t.length<3)return alert('Escreve um tema ou cola os teus apontamentos.');
+    const g=$('qzG');g.disabled=true;g.textContent='A criar o quiz…';
+    const base=t.length<60?'sobre o tema: '+t:'sobre este texto:\n'+t;
+    const pedido='Cria um quiz de 5 perguntas de escolha múltipla, com 4 opções cada, em português, '+base+'\nResponde APENAS com JSON válido, sem texto antes nem depois, neste formato: [{"p":"pergunta","o":["A","B","C","D"],"c":0,"e":"explicação curta"}] onde c é o índice (0 a 3) da opção certa.';
+    try{
+      const d=await window.chamarGroq([{role:'user',content:pedido.slice(0,1450)}]);
+      const r=String(d.choices[0].message.content||''),a=r.indexOf('['),b=r.lastIndexOf(']');
+      const qs=JSON.parse(r.slice(a,b+1)).filter(q=>q&&typeof q.p==='string'&&Array.isArray(q.o)&&q.o.length===4&&Number.isInteger(q.c)&&q.c>=0&&q.c<4).slice(0,5);
+      if(qs.length<3)throw new Error('formato');
+      jogarQuiz(qs);
+    }catch(e){alert('A IA não conseguiu criar o quiz agora. Tenta outra vez, ou com um texto mais curto.');}
+    finally{g.disabled=false;g.textContent='🧠 Criar quiz';}
+  };
+
+  // ---------- LIGAR AO ENTRAR ----------
+  function iniciar(){
+    db.ref('.info/serverTimeOffset').once('value').then(s=>{off=s.val()||0;
+      try{const sv=JSON.parse(ler('sessaoEst','null'));if(sv&&sv.fim){if(sv.fim<=ago()){creditar(sv.min);gr('sessaoEst','');}else{ses=sv;correr();}}}catch(e){}
+      db.ref('tempo/'+semana()).on('value',pintarSemana);
+    });
+    db.ref('admins/'+uid).once('value').then(s=>{admin=s.val()===true;}).catch(()=>{});
+    db.ref('duvidas').orderByChild('t').limitToLast(30).on('value',s=>{dvs=s.val()||{};pintarDv();});
+    db.ref('reput').on('value',pintarRk);
+    db.ref('estados').on('value',s=>{estF=s.val()||{};pintarAgora();});
+    setInterval(pintarAgora,30000);
+  }
+  const _a=window.abrirApp;
   window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
 })();
