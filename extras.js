@@ -348,7 +348,7 @@ const OKIMG=/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
 window.carregarSala=function(sala,cid){
   const ref=db.ref('msgs/'+sala).limitToLast(window.__lite?15:60);
   ref.on('child_added',s=>{
-    const m=s.val();if(!m||(!m.texto&&!m.img))return;
+    const m=s.val();if(!m||(!m.texto&&!m.img))return;if(window.__bloq&&window.__bloq.has(m.uid))return;
     const minha=m.uid?m.uid===uid:m.nome===nome;
     const hora=new Date(m.hora).toLocaleTimeString('pt-AO',{hour:'2-digit',minute:'2-digit'});
     const img=!window.__lite&&m.img&&OKIMG.test(m.img)?'<img class="fotoMsg" alt="foto" style="width:100%;max-width:200px;max-height:200px;object-fit:cover;border-radius:10px;display:block;margin:4px 0;cursor:pointer">':'';
@@ -671,6 +671,7 @@ window.menuMsg=function(sala,key,m,minha){
   ];
   if(!minha&&m.uid&&window.abrirPrivado)it.push(['💬 Conversar em privado',()=>window.abrirPrivado(m.uid,m.nome)]);
   if(!minha&&m.uid&&window.verPerfil)it.push(['👤 Ver perfil',()=>window.verPerfil(m.uid,m.nome)]);
+  if(!minha&&m.uid&&window.bloquear)it.push(['🚫 Bloquear '+m.nome,()=>window.bloquear(m.uid,m.nome)]);
   if(m.texto&&navigator.clipboard)it.push(['📋 Copiar texto',()=>navigator.clipboard.writeText(m.texto)]);
   if(minha)it.push(['🗑️ Apagar a minha mensagem',()=>window._rc.apagar(sala,key,m),'danger']);
   else it.push(['⚠️ Denunciar',()=>db.ref('denuncias/'+key+'_'+uid).set({sala,key,autor:m.uid||'',nome:m.nome,texto:txDe(m).slice(0,200),hora:TS()}).then(()=>alert('Denúncia enviada. Obrigado!'))]);
@@ -1457,6 +1458,7 @@ window.abrirApp=async function(...a){
       const it=[];
       if(p.uid!==uid&&window.abrirPrivado)it.push(['💬 Conversar em privado',()=>window.abrirPrivado(p.uid,p.n)]);
       if(window.verPerfil)it.push(['👤 Ver perfil',()=>window.verPerfil(p.uid,p.n)]);
+      if(p.uid!==uid&&window.bloquear)it.push(['🚫 Bloquear',()=>window.bloquear(p.uid,p.n)]);
       it.push(['↪️ Partilhar na sala Geral',()=>{window._rc.enviar('Geral','📣 '+p.n+': '+(p.x||'📷 Foto').slice(0,400),p.img||null,null);alert('Partilhado na Geral ✅');}]);
       if(p.uid!==uid)it.push(['⚠️ Denunciar',()=>db.ref('denuncias/'+key+'_'+uid).set({sala:'feed',key,autor:p.uid,nome:p.n,texto:('[Mural] '+(p.x||'foto')).slice(0,200),hora:TS()}).then(()=>alert('Denúncia enviada. Obrigado!'))]);
       if(p.uid===uid||admin)it.push(['🗑️ Apagar publicação',()=>{const u={};u['posts/'+key]=null;if(p.full)u['fotos/'+key]=null;return db.ref().update(u);},'danger']);
@@ -1487,7 +1489,7 @@ window.abrirApp=async function(...a){
     if(ini||!db||!uid)return;ini=true;
     db.ref('admins/'+uid).once('value').then(s=>{admin=s.val()===true;}).catch(()=>{});
     const lista=$('poLista'),r=db.ref('posts').orderByChild('t').limitToLast(15);
-    r.on('child_added',s=>{const p=s.val();if(!p||!p.t)return;lista.insertBefore(cartao(s.key,p),lista.firstChild);});
+    r.on('child_added',s=>{const p=s.val();if(!p||!p.t||(window.__bloq&&window.__bloq.has(p.uid)))return;lista.insertBefore(cartao(s.key,p),lista.firstChild);});
     r.on('child_removed',s=>{const e=lista.querySelector('[data-p="'+s.key+'"]');if(e)e.remove();if(L[s.key]){L[s.key].forEach(x=>x.off());delete L[s.key];}});
     db.ref('notif/'+uid).limitToLast(40).on('value',s=>{notifs=s.val()||{};pintarNotifs();});
   };
@@ -1962,6 +1964,86 @@ window.abrirApp=async function(...a){
     db.ref('reput').on('value',pintarRk);
     db.ref('estados').on('value',s=>{estF=s.val()||{};pintarAgora();});
     setInterval(pintarAgora,30000);
+  }
+  const _a=window.abrirApp;
+  window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
+})();
+
+/* ========== 21. FASE D: MODERAÇÃO DO DICIONÁRIO, BLOQUEIOS E APP CHECK ========== */
+(function(){
+  const $=id=>document.getElementById(id),TS=()=>firebase.database.ServerValue.TIMESTAMP;
+  // App Check (opcional): cola aqui a chave do site reCAPTCHA v3 que criares no Firebase. Vazio = desligado.
+  const APPCHECK_KEY='';
+  if(APPCHECK_KEY){
+    const sc=document.createElement('script');sc.src='https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js';
+    sc.onload=()=>{try{initFB();firebase.appCheck().activate(APPCHECK_KEY,true);}catch(e){}};document.head.appendChild(sc);
+  }
+  const bloq=new Set();window.__bloq=bloq;
+  let admin=false,ini=false,mod=false;const nomes={};
+  async function nomeDe(u){if(nomes[u])return nomes[u];try{nomes[u]=(await db.ref('perfis/'+u+'/nome').once('value')).val()||'Aluno';}catch(e){nomes[u]='Aluno';}return nomes[u];}
+
+  // Palavras novas vão para revisão
+  window.addPalavra=function(){
+    const l=$('novaLingua').value,p=$('novaPalavra').value.trim(),s=$('novoSig').value.trim();
+    if(!p||!s)return alert('Escreve a palavra e o significado.');
+    db.ref('pendentes').push({lingua:l,palavra:p.slice(0,40),sig:s.slice(0,80),por:nome,u:uid,t:TS()})
+      .then(()=>{$('novaPalavra').value='';$('novoSig').value='';alert('Obrigado! A palavra vai ser revista antes de aparecer na Rede. 📖');})
+      .catch(()=>alert('Não foi possível enviar a palavra.'));
+  };
+
+  // Bloquear pessoas
+  window.bloquear=async function(u,n){
+    if(!u||u===uid)return;
+    if(!confirm('Bloquear '+n+'?\nNão vais ver as mensagens nem as publicações desta pessoa, e ela não te pode escrever em privado.'))return;
+    try{
+      await db.ref('bloqueios/'+uid+'/'+u).set(true);
+      document.querySelectorAll('#poLista .item').forEach(e=>{if(e.dataset.u===u)e.remove();});
+      alert('Pessoa bloqueada ✅ Para ver o resto das mensagens dela desaparecer, fecha e abre a app.');
+    }catch(e){alert('Não foi possível bloquear.');}
+  };
+  const g=document.querySelector('#config .config-grid');
+  if(g){const c=document.createElement('div');c.className='config-card';c.innerHTML='<h3>🚫 Pessoas bloqueadas</h3><p class="aviso">Não vês as mensagens nem as publicações delas, e elas não te escrevem em privado.</p><div id="cfBloqL"></div>';g.insertBefore(c,g.lastElementChild);}
+  async function pintarBloq(){
+    const L=$('cfBloqL');if(!L)return;L.innerHTML='';
+    if(!bloq.size){L.innerHTML='<p class="aviso">Ninguém bloqueado.</p>';return;}
+    for(const u of [...bloq]){
+      const n=await nomeDe(u),d=document.createElement('div');d.className='item';d.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px';
+      const a=document.createElement('span');a.textContent=n;const b=document.createElement('button');b.className='btn alt';b.textContent='Desbloquear';b.style.cssText='width:auto;padding:8px 12px;font-size:13px;margin:0';
+      b.onclick=()=>db.ref('bloqueios/'+uid+'/'+u).remove();d.append(a,b);L.appendChild(d);
+    }
+  }
+
+  // Painel do dono: aprovar palavras e apagar palavras da comunidade
+  function montarMod(d){
+    const h=document.createElement('div');
+    h.innerHTML='<h3 class="sec">📖 Palavras por aprovar</h3><button class="btn alt" id="mdAtu">🔄 Atualizar</button><div id="mdPend"></div><h3 class="sec">🗑️ Palavras da comunidade (últimas)</h3><div id="mdCom"></div>';
+    d.appendChild(h);
+    const mini=b=>{b.style.cssText='width:auto;padding:8px 12px;font-size:13px;margin:6px 6px 0 0';b.className='btn alt';return b;};
+    const pintar=async()=>{
+      const P=$('mdPend'),C=$('mdCom');if(!P||!C)return;P.innerHTML='';C.innerHTML='';
+      const s=await db.ref('pendentes').limitToLast(30).once('value');let n=0;
+      s.forEach(c=>{
+        n++;const v=c.val(),id=c.key,e=document.createElement('div');e.className='item';
+        e.textContent=v.lingua+': '+v.palavra+' = '+v.sig+' (por '+v.por+')';
+        const a=mini(document.createElement('button')),r=mini(document.createElement('button'));a.textContent='✅ Aprovar';r.textContent='❌ Rejeitar';
+        a.onclick=async()=>{const k=db.ref('dicionario').push().key,u={};u['dicionario/'+k]={lingua:v.lingua,palavra:v.palavra,sig:v.sig,por:v.por};u['pendentes/'+id]=null;await db.ref().update(u);pintar();};
+        r.onclick=async()=>{await db.ref('pendentes/'+id).remove();pintar();};
+        e.append(document.createElement('br'),a,r);P.appendChild(e);
+      });
+      if(!n)P.innerHTML='<p class="aviso">Nada por aprovar ✅</p>';
+      const t=await db.ref('dicionario').limitToLast(15).once('value'),arr=[];t.forEach(c=>{arr.push([c.key,c.val()]);});
+      arr.reverse().forEach(([id,v])=>{
+        const e=document.createElement('div');e.className='item';e.textContent=(v.lingua||'')+': '+v.palavra+' = '+v.sig+' (por '+(v.por||'?')+')';
+        const x=mini(document.createElement('button'));x.textContent='🗑️ Apagar';x.onclick=async()=>{if(confirm('Apagar esta palavra?')){await db.ref('dicionario/'+id).remove();pintar();}};
+        e.append(document.createElement('br'),x);C.appendChild(e);
+      });
+    };
+    $('mdAtu').onclick=pintar;pintar();
+  }
+  function iniciar(){
+    db.ref('admins/'+uid).once('value').then(s=>{admin=s.val()===true;}).catch(()=>{});
+    db.ref('bloqueios/'+uid).on('value',s=>{bloq.clear();Object.keys(s.val()||{}).forEach(k=>bloq.add(k));pintarBloq();});
+    setInterval(()=>{if(!admin||mod)return;const d=document.querySelector('#admin .dic');if(!d)return;mod=true;montarMod(d);},2000);
   }
   const _a=window.abrirApp;
   window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
