@@ -471,6 +471,7 @@ function fechar(){painel.style.display='none';fab.style.display='block';}
 
 async function perguntar(q){
   q=(q||$('ajTxt').value).trim();
+  if(q&&window.__cmd&&window.__cmd(q)){$('ajTxt').value='';fechar();return;}
   if(!q||ocupado)return;
   $('ajTxt').value='';
   addMsg('ajMsgs',nome,esc(q),'mine');
@@ -491,7 +492,7 @@ async function perguntar(q){
   }finally{clearTimeout(t);ocupado=false;$('ajMsgs').scrollTop=$('ajMsgs').scrollHeight;}
 }
 
-fab.onclick=abrir;
+fab.onclick=abrir;window.__ajAbrir=abrir;window.__ajPerguntar=perguntar;
 $('ajX').onclick=fechar;
 $('ajEnv').onclick=()=>perguntar();
 $('ajTxt').addEventListener('keydown',e=>{if(e.key==='Enter')perguntar();});
@@ -672,6 +673,7 @@ window.menuMsg=function(sala,key,m,minha){
   if(!minha&&m.uid&&window.abrirPrivado)it.push(['💬 Conversar em privado',()=>window.abrirPrivado(m.uid,m.nome)]);
   if(!minha&&m.uid&&window.verPerfil)it.push(['👤 Ver perfil',()=>window.verPerfil(m.uid,m.nome)]);
   if(!minha&&m.uid&&window.bloquear)it.push(['🚫 Bloquear '+m.nome,()=>window.bloquear(m.uid,m.nome)]);
+  if(m.texto&&window.__traduzir)it.push(['🌍 Traduzir / explicar (IA)',()=>window.__traduzir(m.texto)]);
   if(m.texto&&navigator.clipboard)it.push(['📋 Copiar texto',()=>navigator.clipboard.writeText(m.texto)]);
   if(minha)it.push(['🗑️ Apagar a minha mensagem',()=>window._rc.apagar(sala,key,m),'danger']);
   else it.push(['⚠️ Denunciar',()=>db.ref('denuncias/'+key+'_'+uid).set({sala,key,autor:m.uid||'',nome:m.nome,texto:txDe(m).slice(0,200),hora:TS()}).then(()=>alert('Denúncia enviada. Obrigado!'))]);
@@ -1509,7 +1511,7 @@ window.abrirApp=async function(...a){
     const b=document.createElement('button');b.type='button';
     b.style.cssText='flex:1;background:none;border:none;color:#8696a0;padding:8px 2px 6px;font-size:11px;cursor:pointer;position:relative;display:flex;flex-direction:column;align-items:center;gap:2px';
     b.innerHTML='<span style="font-size:22px">'+g.ic+'</span><span>'+g.rot+'</span>';
-    b.onclick=()=>{const ts=[...tabs.children].filter(t=>grupoDe(t)===i);if(ts.length)(ts.find(t=>t===ultimo[i])||ts[0]).click();};
+    b.onclick=()=>{const ts=[...tabs.children].filter(t=>grupoDe(t)===i);if(ts.length){const vs=ts.filter(t=>!/Estados|Avisos/.test(txt(t)));(vs.find(t=>t===ultimo[i])||vs[0]||ts[0]).click();}};
     inner.appendChild(b);
   });
   document.body.appendChild(bar);
@@ -1523,7 +1525,7 @@ window.abrirApp=async function(...a){
     cont.style.paddingBottom=logado?'calc(62px + env(safe-area-inset-bottom,0px))':'';
     if(!logado)return;
     const ts=[...tabs.children];let vis=0;
-    ts.forEach(t=>{const m=grupoDe(t)===atual;t.style.display=m?'':'none';if(m)vis++;});
+    ts.forEach(t=>{const m=grupoDe(t)===atual&&!/Estados|Avisos/.test(txt(t));t.style.display=m?'':'none';if(m)vis++;});
     tabs.classList.toggle('um',vis<=1);
     [...inner.children].forEach((b,i)=>{
       b.classList.toggle('on',i===atual);
@@ -2045,6 +2047,128 @@ window.abrirApp=async function(...a){
     db.ref('bloqueios/'+uid).on('value',s=>{bloq.clear();Object.keys(s.val()||{}).forEach(k=>bloq.add(k));pintarBloq();});
     setInterval(()=>{if(!admin||mod)return;const d=document.querySelector('#admin .dic');if(!d)return;mod=true;montarMod(d);},2000);
   }
+  const _a=window.abrirApp;
+  window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
+})();
+
+/* ========== 22. REFINAMENTO: FOTO NO PERFIL, MODO CLARO COMPLETO, IA INTELIGENTE E VOZ ========== */
+(function(){
+  const $=id=>document.getElementById(id);
+  const ler=(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:v;}catch(e){return d;}};
+  const gr=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+  const OK=/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
+  // ---- Modo claro em toda a app
+  const css=document.createElement('style');
+  css.textContent='.painel{position:relative}#meuAvatar{object-fit:cover;cursor:pointer}'+
+  'body.claro header{background:linear-gradient(135deg,#ffffff,#eef2f7)!important}body.claro header small{color:#0a8f4d}'+
+  'body.claro .tabs,body.claro .input-area,body.claro #navInf{border-color:#d5dce6!important}body.claro .tab{color:#5b6b7b}body.claro .tab.active{color:#0a8f4d}'+
+  'body.claro .barra-topo{background:#eef2f7}body.claro #navInf button{color:#6b7a8a}body.claro #navInf button.on{color:var(--dourado)}'+
+  'body.claro .bubble{border-color:#d5dce6;box-shadow:0 2px 6px #0001}body.claro .config-card,body.claro .item,body.claro .rank{box-shadow:0 2px 10px #0001}'+
+  'body.claro .msgs{background-image:radial-gradient(#0000000d 1px,transparent 1px)}body.claro .prov{color:#445}body.claro ::-webkit-scrollbar-thumb{background:#0003}'+
+  '.hdBtn{margin-left:auto;position:relative;width:40px;height:40px;border-radius:50%;border:2px solid var(--dourado);background:var(--card);cursor:pointer;font-size:18px;flex-shrink:0}'+
+  '.hdBtn .nb2{position:absolute;top:-4px;right:-4px;background:#ff4757;color:#fff;border-radius:10px;font-size:10px;padding:0 5px;font-weight:700}';
+  document.head.appendChild(css);
+  const _m=window.mudarTema;
+  window.mudarTema=function(n){_m(n);document.querySelectorAll('meta[name=theme-color]').forEach(x=>{x.content=n?'#0a0f1a':'#ffffff';});};
+  const _ms=window.mostrarTelaInicial;
+  window.mostrarTelaInicial=function(){_ms();const f=ler('fotoLocal','');if(f&&OK.test(f)&&$('cAvatar'))$('cAvatar').src=f;};
+
+  // ---- utilitários
+  const semana=()=>{const d=new Date(),t=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));t.setUTCDate(t.getUTCDate()+4-(t.getUTCDay()||7));const a=new Date(Date.UTC(t.getUTCFullYear(),0,1));return t.getUTCFullYear()+'-W'+String(Math.ceil(((t-a)/864e5+1)/7)).padStart(2,'0');};
+  const hmin=m=>m>=60?Math.floor(m/60)+' h '+(m%60)+' min':m+' min';
+  const nivel=p=>p>=700?'Mestre do Kongo 👑':p>=300?'Contador de Histórias 📖':p>=100?'Caminhante 🥁':'Aprendiz 🌱';
+  function tela(html){
+    const w=document.createElement('div');w.style.cssText='position:fixed;inset:0;background:#000d;z-index:160;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px';
+    const c=document.createElement('div');c.style.cssText='width:100%;max-width:560px;background:var(--bg2);border-radius:18px;padding:18px;position:relative';
+    c.innerHTML='<button class="icon-btn" style="position:absolute;top:10px;right:10px;width:34px;height:34px">✕</button>'+html;
+    c.firstChild.onclick=()=>{try{speechSynthesis.cancel();}catch(e){}w.remove();};w.onclick=e=>{if(e.target===w)c.firstChild.onclick();};w.appendChild(c);document.body.appendChild(w);return c;
+  }
+  function resultado(titulo,ped){
+    const c=tela('<h3 style="color:var(--dourado);margin-bottom:8px"></h3><div class="rs" style="white-space:pre-wrap;font-size:15px;line-height:1.5">🤖 A pensar…</div><button class="btn alt" style="display:none">🔊 Ouvir</button><p class="aviso">A IA pode errar. Confirma com os teus livros e com quem fala a língua.</p>');
+    c.querySelector('h3').textContent=titulo;const rs=c.querySelector('.rs'),b=c.querySelector('.btn');
+    window.chamarGroq([{role:'user',content:ped.slice(0,1450)}]).then(d=>{
+      rs.textContent=String(d.choices[0].message.content||'').trim();b.style.display='block';
+      b.onclick=()=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(rs.textContent.slice(0,1500));u.lang='pt-PT';speechSynthesis.speak(u);}catch(e){}};
+    }).catch(e=>{rs.textContent='A IA não conseguiu agora. '+(e&&e.message?e.message:'');});
+  }
+  window.__traduzir=t=>resultado('🌍 Traduzir / explicar','Se o texto estiver noutra língua (incluindo Kikongo), traduz para português de Angola e avisa se tiveres dúvida. Se já estiver em português, explica o sentido em palavras simples e dá também uma tradução para inglês. Texto: '+String(t).slice(0,900));
+  function resumir(cid){
+    const ms=[...document.querySelectorAll('#'+cid+' .msg')].slice(-30).map(e=>{const b=e.querySelector('.bubble');if(!b)return '';return (e.classList.contains('mine')?'Eu: ':'')+b.innerText.replace(/\s+/g,' ').trim();}).filter(Boolean);
+    if(ms.length<3)return alert('Ainda há poucas mensagens para resumir.');
+    resultado('✨ Resumo da conversa','Resume em até 5 tópicos curtos, em português, o que foi falado nesta conversa de estudantes, destacando decisões e perguntas ainda sem resposta:\n'+ms.join('\n').slice(-1250));
+  }
+  [['chat','msgs'],['curso','msgsCurso']].forEach(([p,c])=>{
+    const el=$(p);if(!el)return;const b=document.createElement('button');b.type='button';b.textContent='✨';b.title='Resumir a conversa (IA)';
+    b.style.cssText='position:absolute;top:6px;right:8px;z-index:5;width:34px;height:34px;border-radius:50%;border:2px solid var(--dourado);background:var(--card);cursor:pointer;font-size:16px';
+    b.onclick=()=>resumir(c);el.appendChild(b);
+  });
+
+  // ---- Ditado por voz
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SR)['texto','textoCurso','textoIA'].forEach(id=>{
+    const inp=$(id);if(!inp)return;let r=null;
+    const b=document.createElement('button');b.className='icon-btn';b.textContent='🎤';b.title='Ditar';
+    b.onclick=()=>{
+      if(r){r.stop();return;}
+      r=new SR();r.lang='pt-PT';r.interimResults=false;
+      r.onresult=e=>{inp.value=(inp.value+' '+e.results[0][0].transcript).trim();inp.dispatchEvent(new Event('input'));};
+      r.onend=()=>{r=null;b.style.background='';};r.onerror=()=>{};
+      b.style.background='var(--dourado)';try{r.start();}catch(e){r=null;b.style.background='';}
+    };
+    inp.parentElement.insertBefore(b,inp);
+  });
+
+  // ---- Comandos por texto ou voz no assistente 🤖 ("abre o dicionário")
+  const NAV=[['dicion','Dicionário'],['desafio','Desafio'],['áfric|afric','África'],['mural|início|inicio','Mural'],['geral','Geral'],['curso','Curso'],['privad','Privado'],['grupo','Grupos'],['dúvida|duvida','Dúvidas'],['sala|cronómetro|cronometro','Salas'],['quiz','Quiz'],['config|definiç','Config'],['admin','Admin'],['aviso|notifica','Avisos'],['estado','Estados']];
+  window.__cmd=t=>{
+    const m=String(t||'').trim().toLowerCase().match(/^(abre|abrir|vai para|ir para|mostra|mostrar)\s+(?:o |a |os |as )?(.+)$/);if(!m)return false;
+    const al=NAV.find(([r])=>new RegExp(r).test(m[2]));if(!al)return false;
+    const tab=[...document.querySelectorAll('#tabsApp .tab')].find(x=>x.textContent.includes(al[1]));if(!tab)return false;
+    tab.click();return true;
+  };
+  // ---- Sugestões do assistente conforme o ecrã
+  const SUG={Dúvidas:[['💡 Como perguntar bem?','Dá-me 3 dicas para fazer uma boa pergunta de estudo.']],Dicionário:[['🗣️ Ensina-me 5 palavras','Ensina-me 5 palavras simples em Kikongo.']],Desafio:[['🎯 Como subir no ranking?','Como posso ganhar mais pontos no Desafio?']],Salas:[['⏱️ Plano de estudo','Cria-me um plano de estudo de 2 horas com pausas.']],Quiz:[['📝 Dicas de estudo','Dá-me 3 técnicas para estudar melhor para um teste.']],Mural:[['✍️ Ideias de publicação','Dá-me 3 ideias de publicações úteis para os colegas.']]};
+  function sugestoes(rot){
+    const box=$('ajChips');if(!box)return;const k=Object.keys(SUG).find(x=>rot.includes(x));
+    box.querySelectorAll('.ctx').forEach(e=>e.remove());if(!k)return;
+    SUG[k].forEach(([t,q])=>{const b=document.createElement('button');b.className='ctx';b.textContent=t;b.style.cssText='white-space:nowrap;padding:8px 12px;border-radius:18px;border:1px solid var(--verde);background:var(--card);color:var(--text);font-size:13px;cursor:pointer';b.onclick=()=>{if(window.__ajAbrir)window.__ajAbrir();if(window.__ajPerguntar)window.__ajPerguntar(q);};box.insertBefore(b,box.firstChild);});
+  }
+
+  // ---- Foto no cabeçalho, cartão do perfil e painel de progresso
+  let ini=false,card=null;
+  const av=(f,n,sz)=>{const d=document.createElement('div');d.style.cssText='width:'+sz+'px;height:'+sz+'px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#ffb800,#e63946);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:'+Math.round(sz/2.4)+'px;color:#0a0f1a;margin:0 auto 8px;box-shadow:0 0 0 3px var(--dourado)';if(f&&OK.test(f)){const i=document.createElement('img');i.src=f;i.style.cssText='width:100%;height:100%;object-fit:cover';d.appendChild(i);}else d.textContent=String(n||'?').trim().slice(0,2).toUpperCase();return d;};
+  const barra=(l,v,p)=>'<div style="font-size:13px;margin-top:8px;display:flex;justify-content:space-between"><span>'+l+'</span><b>'+v+'</b></div><div style="height:8px;background:var(--bg);border-radius:6px;overflow:hidden"><div style="height:100%;width:'+p+'%;background:linear-gradient(90deg,var(--verde),var(--dourado))"></div></div>';
+  async function progresso(){
+    if(!card)return;
+    try{
+      const [t,r,k]=await Promise.all([db.ref('tempo/'+semana()+'/'+uid+'/m').once('value'),db.ref('reput/'+uid).once('value'),db.ref('ranking/'+uid+'/pontos').once('value')]);
+      const m=t.val()||0,p=k.val()||0;
+      card.innerHTML='<h3>📊 O teu progresso</h3>'+barra('⏱️ Estudo esta semana (meta 5 h)',hmin(m),Math.min(100,Math.round(m/3)))+barra('🏆 Pontos do Desafio · '+nivel(p),String(p),Math.min(100,Math.round(p/7)))+'<div style="font-size:14px;margin-top:10px">🏅 Melhores respostas dadas: <b>'+r.numChildren()+'</b></div>';
+    }catch(e){}
+  }
+  function iniciar(){
+    const iu=document.querySelector('.info-user');
+    if(iu){card=document.createElement('div');card.className='config-card';card.style.margin='0 20px 15px';iu.insertAdjacentElement('afterend',card);}
+    db.ref('perfis/'+uid).on('value',s=>{
+      const p=s.val()||{},f=p.foto&&OK.test(p.foto)?p.foto:'';
+      if(f){$('meuAvatar').src=f;gr('fotoLocal',f);}
+      if(iu){const o=iu.querySelector('.avTop');if(o)o.remove();const w=document.createElement('div');w.className='avTop';w.style.cursor='pointer';w.appendChild(av(f,nome,84));w.onclick=()=>window.verPerfil&&window.verPerfil(uid,nome);iu.insertBefore(w,iu.firstChild);}
+    });
+    $('meuAvatar').onclick=()=>window.verPerfil&&window.verPerfil(uid,nome);
+    // sino de avisos no cabeçalho
+    const h=$('headerApp');
+    if(h&&!$('hdSino')){const b=document.createElement('button');b.id='hdSino';b.className='hdBtn';b.type='button';b.textContent='🔔';b.title='Avisos';
+      b.onclick=()=>{const t=[...document.querySelectorAll('#tabsApp .tab')].find(x=>x.textContent.includes('Avisos'));if(t)t.click();};h.appendChild(b);}
+    setInterval(()=>{
+      const t=[...document.querySelectorAll('#tabsApp .tab')].find(x=>x.textContent.includes('Avisos')),s=t&&t.querySelector('.bd3'),n=s?(parseInt(s.textContent)||0):0,b=$('hdSino');
+      if(b){let nb=b.querySelector('.nb2');if(!n){if(nb)nb.remove();}else{if(!nb){nb=document.createElement('span');nb.className='nb2';b.appendChild(nb);}nb.textContent=n>99?'99+':n;}}
+      const f=document.querySelector('#mural [data-f]');
+      if(f&&!$('chEst')){const e=document.createElement('button');e.id='chEst';e.className='btn alt';e.style.margin='0';e.textContent='🌟 Estados';e.onclick=()=>{const x=[...document.querySelectorAll('#tabsApp .tab')].find(y=>y.textContent.includes('Estados'));if(x)x.click();};f.parentElement.appendChild(e);}
+    },1500);
+    progresso();
+  }
+  const _t=window.trocarTab;
+  window.trocarTab=function(tab,el){_t(tab,el);if(tab==='config')progresso();sugestoes(el?el.textContent:'');};
   const _a=window.abrirApp;
   window.abrirApp=async function(...a){await _a.apply(this,a);if(ini||typeof db==='undefined'||!db||!uid)return;ini=true;iniciar();};
 })();
